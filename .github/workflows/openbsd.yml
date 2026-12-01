@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     name: Build on OpenBSD
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
     - name: Test in OpenBSD
       id: test
-      uses: vmactions/openbsd-vm@v1
+      uses: vmactions/openbsd-vm@v1.4.9
       with:
         usesh: true
         prepare: |

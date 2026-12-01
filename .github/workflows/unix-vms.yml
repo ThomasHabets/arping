@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v6
-    - uses: vmactions/freebsd-vm@v1
+    - uses: actions/checkout@v6.1.0
+    - uses: vmactions/freebsd-vm@v1.6.0
       with:
         usesh: true
         prepare: |
@@ -56,8 +56,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v6
-    - uses: vmactions/netbsd-vm@v1
+    - uses: actions/checkout@v6.1.0
+    - uses: vmactions/netbsd-vm@v1.5.3
       with:
         usesh: true
         prepare: |
@@ -70,8 +70,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v6
-    - uses: vmactions/dragonflybsd-vm@v1
+    - uses: actions/checkout@v6.1.0
+    - uses: vmactions/dragonflybsd-vm@v1.3.5
       with:
         usesh: true
         prepare: |
@@ -84,8 +84,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v6
-    - uses: vmactions/omnios-vm@v1
+    - uses: actions/checkout@v6.1.0
+    - uses: vmactions/omnios-vm@v1.3.8
       with:
         # Use the LTS image with the development toolchain installed.
         release: r151054-build

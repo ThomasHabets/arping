@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6.1.0
     - name: apt-get update
       run:  sudo apt-get update
     - name: Required dependencies

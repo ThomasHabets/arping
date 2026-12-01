@@ -1141,6 +1141,18 @@ do_libnet_init(const char *inifname, int recursive)
                 }
                 arping_exit(1);
 	}
+
+        /*
+         * Never let a child process inherit the raw socket. If arping is
+         * setuid or has file capabilities, then a child (such as the route
+         * command run by findif_bsdroute.c) can end up running as the calling
+         * user, who could then take the socket from it.
+         */
+        if (-1 == fcntl(libnet_getfd(libnet), F_SETFD, FD_CLOEXEC)) {
+                fprintf(stderr, "arping: fcntl(libnet fd, FD_CLOEXEC): %s\n",
+                        strerror(errno));
+                arping_exit(1);
+        }
 }
 
 /**

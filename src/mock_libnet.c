@@ -1,3 +1,5 @@
+#include<fcntl.h>
+#include<unistd.h>
 #include<libnet.h>
 #include"config.h"
 
@@ -5,9 +7,24 @@
 int mock_libnet_null_ok = 1;
 int mock_libnet_lo_ok = 1;
 
+// The real libnet_getfd() is used on the mock context, and callers expect a
+// valid descriptor from it.
+static libnet_t*
+mock_libnet_new(void)
+{
+        libnet_t* l = calloc(1, sizeof(libnet_t));
+        if (l) {
+                l->fd = open("/dev/null", O_RDWR);
+        }
+        return l;
+}
+
 void
 libnet_destroy(libnet_t* l)
 {
+        if (l) {
+                close(l->fd);
+        }
         free(l);
 }
 
@@ -24,7 +41,7 @@ libnet_init(int injection_type, LIBNET_INIT_CONST char *device, char *err_buf)
         UNUSED(err_buf);
         if (device == NULL) {
                 if (mock_libnet_null_ok) {
-                        return malloc(sizeof(libnet_t));
+                        return mock_libnet_new();
                 }
                 return NULL;
         }
@@ -32,10 +49,10 @@ libnet_init(int injection_type, LIBNET_INIT_CONST char *device, char *err_buf)
                 return NULL;
         }
         if (!strcmp(device, "good")) {
-                return malloc(sizeof(libnet_t));
+                return mock_libnet_new();
         }
         if (mock_libnet_lo_ok && !strcmp(device, "lo")) {
-                return malloc(sizeof(libnet_t));
+                return mock_libnet_new();
         }
         return NULL;
 }

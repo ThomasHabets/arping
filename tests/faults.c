@@ -86,12 +86,33 @@ libnet_build_802_1q(const uint8_t *dst, const uint8_t *src, uint16_t tpi,
                                     len_proto, payload, payload_s, l, ptag));
 }
 
+/* Refuse one write the way a full transmit queue does. */
+static int
+fail_write_enobufs(libnet_t *l)
+{
+        const char *fault = getenv("ARPING_TEST_FAIL");
+        if (!fault || strcmp(fault, "write-enobufs")) {
+                return 0;
+        }
+        static unsigned int calls;
+        const char *after = getenv("ARPING_TEST_FAIL_AFTER");
+        if (calls++ != (after ? strtoul(after, NULL, 10) : 0)) {
+                return 0;
+        }
+        snprintf(l->err_buf, sizeof(l->err_buf), "injected %s failure", fault);
+        return 1;
+}
+
 int
 libnet_write(libnet_t *l)
 {
         if (build_failed || clock_failed) {
                 fprintf(stderr, "transmission attempted after build or clock failure\n");
                 _exit(99);
+        }
+        if (fail_write_enobufs(l)) {
+                errno = ENOBUFS;
+                return -1;
         }
         BUILD(libnet_write, (l));
 }

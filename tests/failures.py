@@ -300,6 +300,16 @@ def main():
         check_failure(library, 'clock-on-reply', unicast_mac)
         check_failure(library, 'clock-fallback', unicast_mac, status=0,
                       output='2 packets transmitted, 2 packets received')
+        # A full transmit queue loses one probe, and the others are still sent.
+        # Modes that succeed without a reply must not hide the unsent probe.
+        for after in (0, 1):
+            for options in (['-W', '0.1', '192.0.2.101'], unicast_mac):
+                check_failure(library, 'write-enobufs', options, after, status=0,
+                              output='1 packets transmitted, 1 packets received,'
+                              '   0% unanswered (0 extra)')
+            for options in (ip, ['-d', '192.0.2.102']):
+                check_failure(library, 'write-enobufs', options, after,
+                              output='1 packets transmitted, 0 packets received')
         # A late monotonic failure must not mix uptime with Unix time,
         # even when gettimeofday would succeed.
         check_failure(library, 'clock-fallback', ['-w', '1'] + ip, after=1)

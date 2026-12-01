@@ -1601,6 +1601,29 @@ static char *ts2str(const struct timespec *tv, const struct timespec *tv2,
 	return buf;
 }
 
+/* Handle a failed libnet_write().
+ *
+ * ENOBUFS means the transmit queue was full just now. That clears by itself,
+ * and other hosts can cause it, so it only loses this probe, like a packet
+ * dropped on the wire. Any other error stops the probing.
+ */
+static void
+write_failed(int err)
+{
+        fprintf(stderr, "arping: libnet_write(): %s\n",
+                libnet_geterror(libnet));
+        if (err != ENOBUFS) {
+                exit_status = EXIT_FAILURE;
+                sigint(0);
+                return;
+        }
+        if (finddup || send_reply) {
+                /* These modes succeed without a reply, so they must not
+                 * report success for a probe that was never sent. */
+                exit_status = EXIT_FAILURE;
+        }
+}
+
 /** Send directed IPv4 ICMP echo request.
  *
  * \param seq     Ping seq
@@ -1699,11 +1722,9 @@ pingmac_send(uint16_t seq)
                        (intmax_t)lastpacketsent.tv_sec,
                        (intmax_t)lastpacketsent.tv_nsec);
 	}
+        errno = 0;
         if (-1 == libnet_write(libnet)) {
-		fprintf(stderr, "arping: libnet_write(): %s\n",
-			libnet_geterror(libnet));
-                exit_status = EXIT_FAILURE;
-                sigint(0);
+                write_failed(errno);
                 return;
         }
         getclock(&lastpacketsent);
@@ -1784,11 +1805,9 @@ pingip_send()
                 printf("Sending ARP reply\n");
         }
         getrttclock(&lastpacketsent);
+        errno = 0;
         if (-1 == libnet_write(libnet)) {
-		fprintf(stderr, "arping: libnet_write(): %s\n",
-			libnet_geterror(libnet));
-                exit_status = EXIT_FAILURE;
-                sigint(0);
+                write_failed(errno);
                 return;
         }
 	numsent++;
@@ -2524,14 +2543,16 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
        }
 }
 
-/* Count each receive window with at least one accepted reply once. */
+/* Count each receive window with at least one accepted reply once. A window
+ * whose probe was not sent still receives, but answers no probe.
+ */
 static unsigned int
 wait_for_replies(pcap_t *pcap, double deadline, uint32_t packetwait,
-                 pcap_handler handler)
+                 pcap_handler handler, int probe_sent)
 {
         const unsigned int before = numrecvd;
         ping_recv(pcap, wait_time(deadline, packetwait), handler);
-        return numrecvd != before;
+        return probe_sent && numrecvd != before;
 }
 
 // return 1 on success.
@@ -3157,12 +3178,14 @@ arping_main(int argc, char **argv)
                         if (c == INT_MAX) {
                                 --c;
                         }
+                        const unsigned int sent = numsent;
 			pingip_send();
                         if (time_to_die) {
                                 break;
                         }
                         answered += wait_for_replies(pcap, deadline, packetwait,
-                                                     (pcap_handler)pingip_recv);
+                                                     (pcap_handler)pingip_recv,
+                                                     numsent != sent);
 		}
 	} else { /* PINGMAC */
 		int c;
@@ -3175,12 +3198,14 @@ arping_main(int argc, char **argv)
                         if (c == INT_MAX) {
                                 --c;
                         }
+                        const unsigned int sent = numsent;
                         pingmac_send(cast_uint_uint16(numsent & UINT16_MAX, NULL));
                         if (time_to_die) {
                                 break;
                         }
                         answered += wait_for_replies(pcap, deadline, packetwait,
-                                                     (pcap_handler)pingmac_recv);
+                                                     (pcap_handler)pingmac_recv,
+                                                     numsent != sent);
 		}
 	}
         const double loss = numsent ? 100.0 * (numsent - answered) / numsent : 0.0;

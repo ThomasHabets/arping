@@ -754,13 +754,28 @@ must_get_group(const char* ident)
 static void
 drop_privileges(const char* drop_group)
 {
-        // Need to get uid/gid of 'nobody' before chroot().
-        const char* drop_user = "nobody";
-        struct passwd *pw;
+        // Need to get uid/gid of the drop user before chroot().
+        //
+        // Processes with the same uid can signal each other, so prefer a
+        // user that only arping runs as. 'nobody' is shared with whatever
+        // else runs as nobody, which could then kill, stop or interrupt
+        // arping. Only fall back to it if there is no dedicated user.
+        const char* drop_user = "_arping";
+        struct passwd* pw;
         errno = 0;
         uid_t uid = 0;
         gid_t gid = 0;
         if (!(pw = getpwnam(drop_user))) {
+                if (verbose > 1) {
+                        printf("arping: getpwnam(%s): %s. Trying nobody\n",
+                               drop_user,
+                               errno ? strerror(errno) : "unknown user");
+                }
+                drop_user = "nobody";
+                errno = 0;
+                pw = getpwnam(drop_user);
+        }
+        if (!pw) {
                 if (exit_on_drop_fail) {
                         if (errno != 0) {
                                 fprintf(stderr, "arping: getpwnam(%s): %s\n",
@@ -1297,7 +1312,8 @@ extended_usage()
 	       "    -F     Don't try to be smart about the interface name.  (even  if  this\n"
 	       "           switch is not given, -i overrides smartness)\n"
                "    -g group\n"
-               "           setgid() to this group instead of the nobody group.\n"
+               "           setgid() to this group instead of the group of the _arping\n"
+               "           (or nobody) user.\n"
 	       "    -h     Displays a help message and exits.\n"
 	       "    -i interface\n"
 	       "           Use the specified interface.\n"

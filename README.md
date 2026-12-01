@@ -209,6 +209,22 @@ uid 0.
 For older versions of Libnet you can try applying this patch:
   <http://github.com/ThomasHabets/libnet/commit/aaa383b5c816107082508b7646929a9479b81645>
 
+### Q: Which user does arping run as after dropping privileges?
+
+When started as root (or suid root), arping switches to the user `_arping` if
+that account exists, and to `nobody` if it does not. You should create the
+account, for example:
+
+```
+  sudo useradd --system --no-create-home --shell /usr/sbin/nologin _arping
+```
+
+Processes with the same uid can signal each other. `nobody` tends to be shared
+with other software, and anything else running as `nobody` can kill, stop, or
+interrupt an arping that runs as `nobody`, and thereby change its exit
+status. That matters if arping is used to check for duplicate addresses or to
+gate a failover. Nothing other than arping should run as `_arping`.
+
 ### Q: What's this -A switch all about, I don't understand it.
 
 Normally arping packets are sent out to some kind of broadcast (MAC or IPv4

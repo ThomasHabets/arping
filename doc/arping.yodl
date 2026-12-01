@@ -61,7 +61,8 @@ for a host.
     dit(-e) Like -a but beep when there is no reply.
     dit(-F) Don't try to be smart about the interface name. Even if this
 switch is not given, -i disables this smartness.
-    dit(-g em(group)) setgid() to this group instead of the nobody group.
+    dit(-g em(group)) setgid() to this group instead of the group of the
+        _arping (or nobody) user.
     dit(-h) Displays a help message and exits.
     dit(-i em(interface)) Don't guess, use the specified interface.
     dit(-m em(type)) Type of timestamp to use for incoming packets.

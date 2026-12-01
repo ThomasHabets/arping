@@ -38,6 +38,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,7 @@
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 
 #if HAVE_UNISTD_H
 #include <unistd.h>
@@ -491,6 +493,73 @@ xrandom16() {
 }
 
 /**
+ * If possible, give up the controlling terminal.
+ *
+ * A process can push input to its controlling terminal (TIOCSTI), which the
+ * shell that started arping would then run with its own privileges, outside of
+ * everything dropped below. stdin, stdout, and stderr keep working, and so do
+ * ^C and job control, since those go by process group.
+ *
+ * A session leader can't do this without hanging up the whole session, so
+ * that case is left alone. It is assumed that if the attacker can trigger
+ * arping running as session leader, then they already have the ability to
+ * execute further commands in the terminal, or at least there's no
+ * command-executing shell left to pick up the injected characters.
+ *
+ * Note that on Linux, since kernel 6.2 in 2023, TIOCSTI is disabled by default,
+ * so this is moot on such systems:
+ *
+ * ```
+ * $ sysctl dev.tty.legacy_tiocsti
+ * dev.tty.legacy_tiocsti = 0
+ * ```
+ *
+ * On FreeBSD the protection is still opt-in as of 2026. OpenBSD removed the
+ * functionality completely in 2017.
+ *
+ * Dropping ctty protects against the case where all these are true:
+ * 1. the attacker is not the one executing arping, and
+ * 2. arping was started in an interactive terminal, and
+ * 3. seccomp needs to be off, and
+ * 2. the attacker has achieved code execution in arping due to some bug, and
+ * 3. the kernel allows TIOCSTI
+ */
+static void
+drop_ctty()
+{
+#ifdef TIOCNOTTY
+        if (getsid(0) == getpid()) {
+                if (verbose > 1) {
+                        printf("arping: Session leader,"
+                               " not dropping controlling terminal\n");
+                }
+                return;
+        }
+        const char* ctty = "/dev/tty";
+        const int fd = open(ctty, O_RDWR | O_NOCTTY);
+        if (fd < 0) {
+                // Most likely there's no controlling terminal to drop.
+                if (verbose > 1) {
+                        printf("arping: open(%s): %s\n", ctty, strerror(errno));
+                }
+                return;
+        }
+        if (ioctl(fd, TIOCNOTTY)) {
+                if (verbose) {
+                        printf("arping: ioctl(%s, TIOCNOTTY): %s\n",
+                               ctty, strerror(errno));
+                }
+                close(fd);
+                return;
+        }
+        close(fd);
+        if (verbose > 1) {
+                printf("arping: Successfully dropped controlling terminal\n");
+        }
+#endif
+}
+
+/**
  * If possible, chroot.
  *
  * The sshd user is used for privilege separation in OpenSSH.
@@ -692,6 +761,7 @@ drop_privileges(const char* drop_group)
         if (drop_group != NULL) {
                 gid = must_get_group(drop_group);
         }
+        drop_ctty(); // Needs /dev/tty, so before chroot() and Landlock.
         drop_fs_root();
         drop_no_new_privs();
         drop_landlock();

@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import pty
 import shlex
 import select
 import signal
@@ -177,6 +178,50 @@ def check_duplicate_address():
     print('PASS: default duplicate target with a valid interface IPv4 address')
 
 
+def check_controlling_terminal():
+    sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
+              else ['ip', 'netns', 'exec', 'arping_test0'])
+
+    def terminal_of(pid):
+        # tty_nr is the fifth field after the parenthesized command name.
+        stat = Path(f'/proc/{pid}/stat').read_text()
+        return int(stat.rsplit(')', 1)[1].split()[4])
+
+    # Like an interactive shell: a session leader on its own terminal, with
+    # arping as a job. Input pushed to that terminal (TIOCSTI) is run by the
+    # shell, and only a process with that controlling terminal may push.
+    shell, terminal = pty.fork()
+    if shell == 0:
+        os.execvp('sh', ['sh', '-c', '"$@" & echo "pid=$!"; wait', 'sh']
+                  + sender + ['./src/arping', '-Z', '-i', 'veth0', '-c', '1',
+                              '-W', '10', '192.0.2.102'])
+    arping = None
+    try:
+        output = b''
+        deadline = time.monotonic() + 3
+        # The banner is printed after privileges are dropped.
+        while b'pid=' not in output or b'ARPING 192.0.2.102\r\n' not in output:
+            wait = deadline - time.monotonic()
+            if wait <= 0 or not select.select([terminal], [], [], wait)[0]:
+                raise AssertionError(f'arping did not start: {output!r}')
+            output += os.read(terminal, 4096)
+        arping = int(output.split(b'pid=', 1)[1].split()[0])
+        if not terminal_of(shell) or terminal_of(arping):
+            raise AssertionError(
+                f'controlling terminal: shell {terminal_of(shell)}, '
+                f'arping {terminal_of(arping)}, want nonzero and 0')
+        print('PASS: controlling terminal is dropped')
+    finally:
+        for pid in (arping, shell):
+            try:
+                if pid:
+                    os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        os.close(terminal)
+        os.waitpid(shell, 0)
+
+
 def main():
     with open('/dev/full', 'wb') as full:
         for option in ('-h', '--help'):
@@ -264,6 +309,7 @@ def main():
     for timestamp_type in ('adapter_unsynced', 'host_hiprec_unsynced'):
         check_unsynchronized_type(timestamp_type)
     check_duplicate_address()
+    check_controlling_terminal()
     # Values above 32-bit ULONG_MAX must not wrap into another group ID.
     for value in ('4294967296', '4294967297', '18446744073709551615'):
         check_group(value, 1)

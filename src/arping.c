@@ -556,8 +556,8 @@ xrandom16() {
  * 1. the attacker is not the one executing arping, and
  * 2. arping was started in an interactive terminal, and
  * 3. seccomp needs to be off, and
- * 2. the attacker has achieved code execution in arping due to some bug, and
- * 3. the kernel allows TIOCSTI
+ * 4. the attacker has achieved code execution in arping due to some bug, and
+ * 5. the kernel allows TIOCSTI
  */
 static void
 drop_ctty()

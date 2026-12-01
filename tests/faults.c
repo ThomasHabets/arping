@@ -100,6 +100,8 @@ static int received_reply;
 static pcap_handler packet_handler;
 static int clocks_armed;
 static int reply_started;
+static struct pcap_pkthdr reply_header;
+static unsigned char reply_packet[256];
 
 static void
 track_reply(unsigned char *user, const struct pcap_pkthdr *h,
@@ -126,6 +128,10 @@ track_reply(unsigned char *user, const struct pcap_pkthdr *h,
         }
         if (reply_started) {
                 received_reply = 1;
+                if (h->caplen <= sizeof(reply_packet)) {
+                        reply_header = *h;
+                        memcpy(reply_packet, packet, h->caplen);
+                }
         }
 }
 
@@ -198,8 +204,22 @@ pcap_dispatch(pcap_t *pcap, int count, pcap_handler handler, unsigned char *user
         __typeof__(&pcap_dispatch) original = dlsym(RTLD_NEXT, "pcap_dispatch");
         if (!original) abort();
         packet_handler = handler;
-        const int ret = original(pcap, count, track_reply, user);
+        int ret = original(pcap, count, track_reply, user);
         const char *fault = getenv("ARPING_TEST_FAIL");
+        if (fault && !strcmp(fault, "reply-flood") && reply_header.caplen
+            && ret >= 0) {
+                static int reported;
+                if (!reported) {
+                        fprintf(stderr, "injected %s failure\n", fault);
+                        reported = 1;
+                }
+                /* Replies arrive as fast as they are handled, so only the
+                 * caller's packet limit ends the batch. */
+                while (count <= 0 || ret < count) {
+                        handler(user, &reply_header, reply_packet);
+                        ret += count > 0;
+                }
+        }
         if (fault && !strcmp(fault, "pcap-dispatch") && received_reply) {
                 fprintf(stderr, "injected %s failure\n", fault);
                 return PCAP_ERROR;

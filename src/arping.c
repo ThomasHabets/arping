@@ -208,6 +208,8 @@ const size_t payload_suffix_size = 4;
 // let's go with 200.
 static const int pcap_snaplen = 200;
 static const int pcap_timeout_ms = 10;
+// Most packets to handle before rechecking the clock and for SIGINT.
+static const int pcap_max_dispatch = 64;
 
 /* Runtime failures are reported after printing the shutdown statistics. */
 static int exit_status = EXIT_SUCCESS;
@@ -2343,6 +2345,7 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
        struct timespec ts;
        struct timespec endtime;
        char done = 0;
+       char more = 0; // Set if we know more packets are coming; don't select()
        int fd;
        unsigned int old_received;
 
@@ -2417,7 +2420,18 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
 	       }
 
                /* try to wait for data */
-               {
+               if (more) {
+                       /* The last dispatch stopped at its packet limit. What
+                        * libpcap still has buffered may not make the fd
+                        * readable, so don't wait for it.
+                        *
+                        * If the buffer was exactly `pcap_max_dispatch` packets,
+                        * then `pcap_dispatch()` will return 0, and we'll wait
+                        * in the next iteration of the loop instead.
+                        */
+                       more = 0;
+                       trydispatch = 1;
+               } else {
                        const int r = wait_for_packets(fd, &ts);
                        if (time_to_die) {
                                return;
@@ -2465,7 +2479,10 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
                }
 	       if (trydispatch) {
 		       int ret;
-                       if (0 > (ret = pcap_dispatch(pcap, -1,
+                       /* Never dispatch an unlimited number of packets. If
+                        * they arrive as fast as they are handled, then that
+                        * would not return to check the time or for SIGINT. */
+                       if (0 > (ret = pcap_dispatch(pcap, pcap_max_dispatch,
                                                     func,
                                                     (unsigned char*)pcap))) {
                                if (time_to_die) {
@@ -2489,6 +2506,7 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
 					       ret);
 			       }
 		       }
+                       more = ret == pcap_max_dispatch;
 	       }
        }
 }

@@ -277,6 +277,12 @@ def main():
                           output='1 packets transmitted, 0 packets received')
         check_failure(library, 'pcap-dispatch', ['-W', '0.1', '192.0.2.101'],
                       output='1 packets transmitted, 1 packets received')
+        # A reply flood must not keep arping from sending or finishing.
+        check_failure(library, 'reply-flood', ['-q', '192.0.2.101'], status=0)
+        for options in (['192.0.2.101'],
+                        ['-T', '192.0.2.101', '00:01:02:33:44:01']):
+            check_failure(library, 'reply-flood', options, status=0,
+                          output='2 packets transmitted, ')
         check_failure(library, 'clock', ['-P', '-vv', '192.0.2.102'])
         check_failure(library, 'clock', ip)
         check_failure(library, 'clock', mac)

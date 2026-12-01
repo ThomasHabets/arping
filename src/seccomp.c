@@ -16,9 +16,10 @@
 
 #if !USE_SECCOMP
 void
-drop_seccomp(int libnet_fd)
+drop_seccomp(int libnet_fd, int pcap_fd)
 {
         UNUSED(libnet_fd);
+        UNUSED(pcap_fd);
         if (verbose > 2) {
                 printf("arping: seccomp support not built in, skipping\n");
         }
@@ -86,7 +87,7 @@ seccomp_allow_fd(scmp_filter_ctx ctx, const char* name, int fd)
 }
 
 void
-drop_seccomp(int libnet_fd)
+drop_seccomp(int libnet_fd, int pcap_fd)
 {
         //scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_ERRNO(13));
         scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL);
@@ -113,6 +114,18 @@ drop_seccomp(int libnet_fd)
                 perror("seccomp_rule_add(sendto libnet)");
                 arping_exit(1);
         }
+
+        // Libpcap. When the capture socket is readable but the next frame in
+        // the ring is still being filled in, which happens when frames arrive
+        // on several CPUs at once, pcap_dispatch() polls the socket itself.
+        // If that reports an error, such as the interface going down, it asks
+        // the socket and the interface what happened.
+        seccomp_allow(ctx, "poll");
+        seccomp_allow(ctx, "ppoll");
+        seccomp_allow(ctx, "ppoll_time64");
+        seccomp_allow_fd(ctx, "getsockopt", pcap_fd);
+        seccomp_allow_fd(ctx, "getsockname", pcap_fd);
+        seccomp_allow_fd(ctx, "ioctl", pcap_fd);
 
         // Other.
         seccomp_allow(ctx, "read");

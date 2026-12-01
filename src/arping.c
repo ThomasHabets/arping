@@ -793,9 +793,10 @@ drop_privileges(const char* drop_group)
  * After all setup is done and main loop is about to start.
  */
 static void
-drop_more_privileges(int libnet_fd)
+drop_more_privileges(int libnet_fd, int pcap_fd)
 {
         UNUSED(libnet_fd);
+        UNUSED(pcap_fd);
 #ifdef HAVE_PLEDGE
         if (pledge("stdio tty", "")) {
                 fprintf(stderr, "arping: failed to pledge(stdio, <empty>): %s\n",
@@ -806,7 +807,7 @@ drop_more_privileges(int libnet_fd)
         }
 #endif
         if (use_seccomp) {
-                drop_seccomp(libnet_fd);
+                drop_seccomp(libnet_fd, pcap_fd);
         }
 }
 
@@ -3119,7 +3120,7 @@ arping_main(int argc, char **argv)
                        format_mac(srcmac, buf, sizeof(buf)));
 	}
 
-        drop_more_privileges(libnet_getfd(libnet));
+        drop_more_privileges(libnet_getfd(libnet), pcap_fileno(pcap));
 
 	if (display == NORMAL) {
 		printf("ARPING %s\n", parm);

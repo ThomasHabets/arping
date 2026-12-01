@@ -22,9 +22,12 @@
 #include<errno.h>
 #include<fcntl.h>
 #include<inttypes.h>
+#include<poll.h>
 #include<pthread.h>
 #include<stdio.h>
 #include<stdlib.h>
+#include<sys/ioctl.h>
+#include<sys/socket.h>
 #include<sys/wait.h>
 #if HAVE_SYS_SYSCALL_H
 #include<sys/syscall.h>
@@ -678,7 +681,7 @@ START_TEST(seccomp_getrandom)
         fail_if(pid < 0);
         if (pid == 0) {
                 uint16_t id;
-                drop_seccomp(STDOUT_FILENO);
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
                 const long n = syscall(SYS_getrandom, &id, sizeof(id), 0);
                 _exit(n == sizeof(id) ? 0 : 1);
         }
@@ -696,7 +699,7 @@ START_TEST(seccomp_allocations)
         const pid_t pid = fork();
         fail_if(pid < 0);
         if (pid == 0) {
-                drop_seccomp(STDOUT_FILENO);
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
                 // A large allocation exercises mmap and munmap even with a
                 // warm allocator inherited from the test runner.
                 const size_t size = 16 * 1024 * 1024;
@@ -709,6 +712,47 @@ START_TEST(seccomp_allocations)
                 free((void*)memory);
                 _exit(0);
         }
+        int status;
+        fail_unless(waitpid(pid, &status, 0) == pid);
+        fail_unless(WIFEXITED(status));
+        ck_assert_int_eq(WEXITSTATUS(status), 0);
+}
+END_TEST
+
+START_TEST(seccomp_pcap_wait)
+{
+        // Any socket will do as a stand-in for the capture socket: the
+        // calls only have to get past the filter.
+        const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+        fail_if(fd < 0);
+        const pid_t pid = fork();
+        fail_if(pid < 0);
+        if (pid == 0) {
+                struct pollfd pfd = { .fd = fd, .events = POLLIN };
+                struct sockaddr_storage addr;
+                socklen_t addrlen = sizeof(addr);
+                int err;
+                socklen_t errlen = sizeof(err);
+                int pending;
+                drop_seccomp(STDOUT_FILENO, fd);
+                // Use libc's poll(), like libpcap does, since which syscall
+                // that ends up as depends on the architecture.
+                if (poll(&pfd, 1, 0)) {
+                        _exit(1);
+                }
+                // What libpcap does when poll() reports an error.
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen)) {
+                        _exit(2);
+                }
+                if (getsockname(fd, (struct sockaddr*)&addr, &addrlen)) {
+                        _exit(3);
+                }
+                if (ioctl(fd, FIONREAD, &pending)) {
+                        _exit(4);
+                }
+                _exit(0);
+        }
+        close(fd);
         int status;
         fail_unless(waitpid(pid, &status, 0) == pid);
         fail_unless(WIFEXITED(status));
@@ -837,6 +881,7 @@ arping_suite(void)
 #endif
 #if USE_SECCOMP
         SIGH_LIBCHECK(seccomp_allocations);
+        SIGH_LIBCHECK(seccomp_pcap_wait);
 #endif
 
 #define SIGH_LIBCHECK_EXIT(tn)          \

@@ -127,11 +127,16 @@ fi
 # function, but not having the declaration in sys/random.h and
 # sys/capabilities.h.
 # See issue #49 and #57.
+#
+# These probes are built with the user's CFLAGS, so they must not provoke
+# warnings themselves (unused variable, null buffer, ignored result). With
+# e.g. -Werror=unused-variable that would turn the answer into "no", and
+# silently compile out the capability drop and the use of getrandom().
 AC_MSG_CHECKING([if system actually has cap_init])
 AC_LINK_IFELSE(
   [AC_LANG_PROGRAM(
     [#include<sys/capability.h>],
-    [cap_t t = cap_init();]
+    [cap_t t = cap_init(); if (!t) { return 1; }]
   )],
   [
    AC_MSG_RESULT(yes)
@@ -143,7 +148,7 @@ AC_MSG_CHECKING([if system actually has getrandom])
 AC_LINK_IFELSE(
   [AC_LANG_PROGRAM(
     [#include<sys/random.h>],
-    [ssize_t n = getrandom((void*)0, 16, 0)]
+    [char b; if (getrandom(&b, sizeof(b), 0) < 0) { return 1; }]
   )],
   [
    AC_MSG_RESULT(yes)

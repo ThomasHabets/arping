@@ -150,6 +150,23 @@ AC_LINK_IFELSE(
   ],
   [AC_MSG_RESULT(no)]
 )
+# Used for random numbers where there is no getrandom(), such as on macOS and
+# OpenBSD.
+AC_MSG_CHECKING([if system has arc4random_buf])
+AC_LINK_IFELSE(
+  [AC_LANG_PROGRAM(
+    [
+     #define _GNU_SOURCE
+     #include<stdlib.h>
+    ],
+    [unsigned int n; arc4random_buf(&n, sizeof(n));]
+  )],
+  [
+   AC_MSG_RESULT(yes)
+   AC_DEFINE([HAS_ARC4RANDOM_BUF], [1], [Has arc4random_buf()])
+  ],
+  [AC_MSG_RESULT(no)]
+)
 
 AC_MSG_CHECKING([if system has landlock])
 AC_LINK_IFELSE(

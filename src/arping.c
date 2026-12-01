@@ -173,6 +173,11 @@ libnet_t *libnet = 0;
  */
 static const int exit_on_drop_fail = 0;
 
+/*
+ * File descriptor to /dev/urandom, or -1 if not opened yet or failed to open.
+ */
+static int random_fd = -1;
+
 /* Timestamp of last packet sent.
  * Used for timing, and assumes that reply is due to most recent sent query.
  */
@@ -459,13 +464,33 @@ parse_ulong(const char* in, const char* what, char* ebuf, size_t ebuflen)
 #undef CASTER
 }
 
+// Get some random bytes.
+//
+// You wouldn't think it's that hard, but portably it is.
+//
+// Return number of bytes actually read.
 static ssize_t
 xgetrandom(void *buf, const size_t buflen, const unsigned int flags)
 {
-#ifdef ACTUALLY_HAS_GETRANDOM
+#if defined(ACTUALLY_HAS_GETRANDOM)
         return getrandom(buf, buflen, flags);
-#else
+#elif defined(HAS_ARC4RANDOM_BUF)
         UNUSED(flags);
+        arc4random_buf(buf, buflen);
+        return cast_size_ssize(buflen, NULL);
+#else
+        // Read the random device.
+        UNUSED(flags);
+        if (random_fd != -1) {
+                const ssize_t ret = read(random_fd, buf, buflen);
+                const int saved_errno = errno;
+                close(fd);
+                errno = saved_errno;
+                return ret;
+        }
+
+        // Last resort: random(). It's not cryptographically secure, but this is
+        // just for MAC ping payloads and ICMP IDs.
         uint8_t* p = buf;
         for (size_t n = 0; n < buflen; n++) {
                 p[n] = cast_long_uint8(random() & 0xff, NULL);
@@ -2600,6 +2625,11 @@ arping_main(int argc, char **argv)
         char bpf_filter[64];
         ebuf[0] = 0;
         srandom((unsigned)time(NULL));
+        random_fd = open("/dev/urandom", O_RDONLY);
+        if (random_fd == -1) {
+                fprintf(stderr, "arping: failed to open /dev/urandom: %s\n",
+                        strerror(errno));
+        }
 
         {
                 int c;

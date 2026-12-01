@@ -78,6 +78,7 @@ sys/random.h \
 net/bpf.h \
 pwd.h \
 unistd.h \
+linux/keyctl.h \
 linux/landlock.h \
 linux/prctl.h \
 sys/prctl.h \

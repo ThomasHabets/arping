@@ -112,6 +112,14 @@
 #include <pwd.h>
 #endif
 
+#if HAVE_LINUX_KEYCTL_H
+#include <linux/keyctl.h>
+#endif
+
+#if HAVE_SYS_SYSCALL_H
+#include <sys/syscall.h>
+#endif
+
 #if HAVE_SYS_CAPABILITY_H
 #include <sys/capability.h>
 #else
@@ -631,6 +639,35 @@ drop_fs_root()
 }
 
 /**
+ * If possible, leave the session keyring of the caller.
+ *
+ * The session keyring is inherited across exec, and setuid() does not
+ * detach it. Every key in it stays readable to this process, whatever
+ * uid it drops to, so replace it with a new and empty one.
+ *
+ * Call before drop_uid(), so that the new keyring is charged to the
+ * key quota of the caller, not to the small one shared by everything
+ * running as nobody.
+ */
+static void
+drop_session_keyring()
+{
+#if defined(SYS_keyctl) && defined(KEYCTL_JOIN_SESSION_KEYRING)
+        if (syscall(SYS_keyctl, KEYCTL_JOIN_SESSION_KEYRING, NULL) == -1) {
+                // ENOSYS means a kernel without keyrings. Nothing to leave.
+                if (verbose && errno != ENOSYS) {
+                        printf("arping: keyctl(KEYCTL_JOIN_SESSION_KEYRING): %s\n",
+                               strerror(errno));
+                }
+                return;
+        }
+        if (verbose > 1) {
+                printf("arping: Successfully left the session keyring\n");
+        }
+#endif
+}
+
+/**
  * If possible, drop uid to nobody.
  *
  * This code only successfully sets all [ug]ids if running as
@@ -807,6 +844,7 @@ drop_privileges(const char* drop_group)
         drop_fs_root();
         drop_no_new_privs();
         drop_landlock();
+        drop_session_keyring();
         drop_uid(uid, gid);
         drop_capabilities();
 #ifdef HAVE_UNVEIL

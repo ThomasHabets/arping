@@ -2548,28 +2548,6 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
                        }
                        switch (r) {
                        case 0: /* timeout */
-                               if (send_reply) {
-                                       return;
-                               }
-                               if (numrecvd == old_received) {
-                                       if (reverse_beep) {
-                                               printf("\a");
-                                       }
-                                       switch (display) {
-                                       case NORMAL:
-                                               printf("Timeout\n");
-                                               break;
-                                       case DOT:
-                                               printf(".");
-                                               break;
-                                       case RAW:
-                                       case RAWRAW:
-                                       case RRAW:
-                                       case QUIET:
-                                               break;
-                                       }
-                                       fflush(stdout);
-                               }
                                done = 1;
                                break;
                        case -1: /* error */
@@ -2618,6 +2596,19 @@ ping_recv(pcap_t *pcap, uint32_t packetwait, pcap_handler func)
 		       }
                        more = ret == pcap_max_dispatch;
 	       }
+       }
+
+       /* A full dispatch batch can exhaust the wait without a pselect timeout. */
+       if (!send_reply && !time_to_die && numrecvd == old_received) {
+               if (reverse_beep) {
+                       printf("\a");
+               }
+               if (display == NORMAL) {
+                       printf("Timeout\n");
+               } else if (display == DOT) {
+                       printf(".");
+               }
+               fflush(stdout);
        }
 }
 

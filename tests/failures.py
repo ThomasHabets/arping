@@ -277,6 +277,11 @@ def main():
                           output='1 packets transmitted, 0 packets received')
         check_failure(library, 'pcap-dispatch', ['-W', '0.1', '192.0.2.101'],
                       output='1 packets transmitted, 1 packets received')
+        # -A rejects the unicast replies to our broadcast requests.
+        rejected = ['-A', '-W', '0.05', '192.0.2.101']
+        check_failure(library, 'reply-flood', rejected, output='Timeout\nTimeout\n')
+        check_failure(library, 'reply-flood', ['-D', '-e'] + rejected,
+                      output='\a.\a.\t100% packet loss')
         # A reply flood must not keep arping from sending or finishing.
         check_failure(library, 'reply-flood', ['-q', '192.0.2.101'], status=0)
         for options in (['192.0.2.101'],

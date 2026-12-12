@@ -23,6 +23,24 @@ jobs:
       run:  sudo apt-get install -y libnet1-dev libpcap-dev automake autoconf check tcpdump openssh-server
     - name: bootstrap
       run:  ./bootstrap.sh
+    - name: Build and test fallback implementations
+      run: |
+        mkdir build-fallbacks
+        cd build-fallbacks
+        ../configure
+        # Exercise arc4random_buf where available, then the random device.
+        echo '#undef ACTUALLY_HAS_GETRANDOM' >> config.h
+        make -j2 check
+        cat >> config.h <<'EOF'
+        #undef HAS_ARC4RANDOM_BUF
+        #undef HAVE_CLOCK_MONOTONIC
+        #undef HAVE_STRTOLL
+        #undef HAVE_PCAP_CREATE
+        #undef HAVE_PCAP_LIST_TSTAMP_TYPES
+        #undef HAVE_PCAP_SET_IMMEDIATE_MODE
+        #undef HAVE_PCAP_FINDALLDEVS
+        EOF
+        make -j2 check
     - name: configure
       run:  ./configure
     - name: make

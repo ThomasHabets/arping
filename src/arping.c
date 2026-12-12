@@ -492,7 +492,6 @@ xgetrandom(void *buf, const size_t buflen, const unsigned int flags)
         if (random_fd != -1) {
                 const ssize_t ret = read(random_fd, buf, buflen);
                 const int saved_errno = errno;
-                close(fd);
                 errno = saved_errno;
                 return ret;
         }

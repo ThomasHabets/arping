@@ -193,6 +193,9 @@ drop_seccomp(int libnet_fd, int pcap_fd, int random_fd)
         seccomp_allow(ctx, "newfstatat");
         seccomp_allow(ctx, "exit_group");
         seccomp_allow(ctx, "rt_sigreturn");
+        // On 32 bit x86 and ARM a handler installed with signal() returns
+        // with sigreturn, not rt_sigreturn.
+        seccomp_allow(ctx, "sigreturn");
         seccomp_allow(ctx, "clock_gettime64");
         seccomp_allow(ctx, "clock_nanosleep");
         seccomp_allow(ctx, "nanosleep");

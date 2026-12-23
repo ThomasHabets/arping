@@ -3,7 +3,7 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
-    '.github/workflows/c-cpp.yml':
+    '.github/workflows/linux.yml':
         - 'actions/checkout@v6.1.0'
     '.github/workflows/macos.yml':
         - 'actions/checkout@v6.1.0'

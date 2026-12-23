@@ -92,7 +92,7 @@
 #include <sys/socket.h>
 #endif
 
-#if !defined(WIN32)
+#if HAVE_SYS_WAIT_H
 #include <sys/wait.h>
 #endif
 

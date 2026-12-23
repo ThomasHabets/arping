@@ -75,6 +75,7 @@ stddef.h \
 libnet.h \
 win32/libnet.h \
 sys/random.h \
+sys/wait.h \
 net/bpf.h \
 pwd.h \
 unistd.h \

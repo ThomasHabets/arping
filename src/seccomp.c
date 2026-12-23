@@ -12,6 +12,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <net/if.h>
 
 #define UNUSED(x) (void)(x)
 
@@ -88,6 +91,24 @@ seccomp_allow_fd(scmp_filter_ctx ctx, const char* name, int fd)
 }
 
 /**
+ * Allow one ioctl() request on the given file descriptor.
+ *
+ * Sending packets depends on this, so failing to allow it is fatal.
+ */
+static void
+seccomp_allow_ioctl(scmp_filter_ctx ctx, int fd, unsigned long request)
+{
+        if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(ioctl), 2,
+                             SCMP_A0(SCMP_CMP_EQ, cast_int_uint(fd, NULL)),
+                             SCMP_A1(SCMP_CMP_EQ, request))) {
+                fprintf(stderr,
+                        "arping: seccomp_rule_add(ioctl %#lx for fd %d) failed\n",
+                        request, fd);
+                arping_exit(1);
+        }
+}
+
+/**
  * Allow mapping memory, but not executable memory.
  *
  * mprotect() is not allowed at all, so there's no way to make the memory
@@ -142,11 +163,8 @@ drop_seccomp(int libnet_fd, int pcap_fd)
         seccomp_allow_fd(ctx, "write", STDOUT_FILENO);
         seccomp_allow_fd(ctx, "write", STDERR_FILENO);
 
-        // Libnet.
-        if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(ioctl), 1, SCMP_A0(SCMP_CMP_EQ, cast_int_uint(libnet_fd, NULL)))) {
-                perror("seccomp_rule_add(ioctl libnet)");
-                arping_exit(1);
-        }
+        // Libnet. It looks up the interface index for every packet sent.
+        seccomp_allow_ioctl(ctx, libnet_fd, SIOCGIFINDEX);
         if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(sendto), 1, SCMP_A0(SCMP_CMP_EQ, cast_int_uint(libnet_fd, NULL)))) {
                 perror("seccomp_rule_add(sendto libnet)");
                 arping_exit(1);
@@ -162,7 +180,7 @@ drop_seccomp(int libnet_fd, int pcap_fd)
         seccomp_allow(ctx, "ppoll_time64");
         seccomp_allow_fd(ctx, "getsockopt", pcap_fd);
         seccomp_allow_fd(ctx, "getsockname", pcap_fd);
-        seccomp_allow_fd(ctx, "ioctl", pcap_fd);
+        seccomp_allow_ioctl(ctx, pcap_fd, SIOCGIFFLAGS);
 
         // Other.
         seccomp_allow(ctx, "read");

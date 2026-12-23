@@ -30,6 +30,7 @@
 #include<sys/ioctl.h>
 #include<sys/mman.h>
 #include<sys/socket.h>
+#include<net/if.h>
 #include<sys/wait.h>
 #include<time.h>
 #if HAVE_SYS_SYSCALL_H
@@ -772,6 +773,23 @@ START_TEST(seccomp_no_executable_memory)
 END_TEST
 #endif
 
+START_TEST(seccomp_ioctl_requests)
+{
+        const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+        fail_if(fd < 0);
+        int pending;
+        SECCOMP_MUST_KILL({
+                drop_seccomp(fd, STDOUT_FILENO);
+                ioctl(fd, FIONREAD, &pending);
+        });
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, fd);
+                ioctl(fd, FIONREAD, &pending);
+        });
+        close(fd);
+}
+END_TEST
+
 START_TEST(seccomp_pcap_wait)
 {
         // Any socket will do as a stand-in for the capture socket: the
@@ -786,7 +804,9 @@ START_TEST(seccomp_pcap_wait)
                 socklen_t addrlen = sizeof(addr);
                 int err;
                 socklen_t errlen = sizeof(err);
-                int pending;
+                struct ifreq ifr;
+                memset(&ifr, 0, sizeof(ifr));
+                strcpy(ifr.ifr_name, "lo");
                 drop_seccomp(STDOUT_FILENO, fd);
                 // Use libc's poll(), like libpcap does, since which syscall
                 // that ends up as depends on the architecture.
@@ -800,7 +820,7 @@ START_TEST(seccomp_pcap_wait)
                 if (getsockname(fd, (struct sockaddr*)&addr, &addrlen)) {
                         _exit(3);
                 }
-                if (ioctl(fd, FIONREAD, &pending)) {
+                if (ioctl(fd, SIOCGIFFLAGS, &ifr)) {
                         _exit(4);
                 }
                 _exit(0);
@@ -938,6 +958,7 @@ arping_suite(void)
 #if !defined(__s390__)
         SIGH_LIBCHECK(seccomp_no_executable_memory);
 #endif
+        SIGH_LIBCHECK(seccomp_ioctl_requests);
         SIGH_LIBCHECK(seccomp_pcap_wait);
 #endif
 

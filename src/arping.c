@@ -2785,6 +2785,23 @@ xresolve(const char *name, uid_t uid, gid_t gid, uint32_t *addr)
         return *addr != 0xffffffff;
 }
 
+/* Reserve closed standard descriptors before opening any sockets. */
+static void
+open_std_fds(void)
+{
+        for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+                if (fcntl(fd, F_GETFD) != -1) {
+                        continue;
+                }
+                // open() takes the lowest available descriptor.
+                if (errno != EBADF || open("/dev/null", O_RDWR) != fd) {
+                        fprintf(stderr, "arping: cannot reserve fd %d: %s\n",
+                                fd, strerror(errno));
+                        arping_exit(EXIT_FAILURE);
+                }
+        }
+}
+
 /**
  *
  */
@@ -2817,6 +2834,8 @@ arping_main(int argc, char **argv)
         double deadline = -1;
         char bpf_filter[64];
         ebuf[0] = 0;
+
+        open_std_fds();
 
         // Without this, libc sets up the buffer on first use. If stdout is a
         // device then that can include ioctl(), which seccomp doesn't allow.

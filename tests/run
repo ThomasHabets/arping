@@ -288,6 +288,12 @@ run_tests() {
     MALLOC_MMAP_THRESHOLD_=1 run_test -t "quiet_oom_ip" 0 -z -q -c 1 192.0.2.101
     MALLOC_MMAP_THRESHOLD_=1 run_test -t "quiet_oom_mac" 0 -z -q -c 1 \
         -T 192.0.2.101 00:01:02:33:44:01
+    # With stdin, stdout, and stderr closed, the sockets must not take their
+    # place. Output would go out as frames, and the run would fail.
+    setup
+    exec0 timeout 5s ./src/arping -W0.05 -c 1 192.0.2.101 <&- >&- 2>&-
+    cleanup
+
     setup
     ARPING_PEER_PID="${ROOTLESS_PID1:-}" python3 tests/arp-replies.py
     python3 tests/failures.py

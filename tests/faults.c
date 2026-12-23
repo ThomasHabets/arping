@@ -1,5 +1,6 @@
 /* Fault injection for the Linux network integration tests. */
 #define _GNU_SOURCE
+#include "../config.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -136,9 +137,15 @@ status_has(const char *want)
         return found;
 }
 
+#ifdef HAVE_LIBNET_NAME2ADDR4_CONST
+typedef const char *libnet_hostname;
+#else
+typedef char *libnet_hostname;
+#endif
+
 /* Stand in for DNS, and refuse to work if the caller is privileged. */
 uint32_t
-libnet_name2addr4(libnet_t *l, const char *name, uint8_t use_name)
+libnet_name2addr4(libnet_t *l, libnet_hostname name, uint8_t use_name)
 {
         const char *fault = getenv("ARPING_TEST_FAIL");
         if (fault && !strcmp(fault, "resolver") && !strcmp(name, "test.invalid")) {

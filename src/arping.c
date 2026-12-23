@@ -1952,6 +1952,7 @@ pingip_send()
 	}
         if (send_reply && (display == NORMAL || display == DOT)) {
                 printf("Sending ARP reply\n");
+                fflush(stdout);
         }
         getrttclock(&lastpacketsent);
         errno = 0;
@@ -3412,9 +3413,10 @@ arping_main(int argc, char **argv)
 
         drop_more_privileges(libnet_getfd(libnet), pcap_fileno(pcap));
 
-	if (display == NORMAL) {
-		printf("ARPING %s\n", parm);
-	}
+        if (display == NORMAL) {
+                printf("ARPING %s\n", parm);
+                fflush(stdout);
+        }
 
 	/*
 	 * let's roll

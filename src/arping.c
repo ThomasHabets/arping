@@ -246,6 +246,9 @@ static int dupfound = 0;             /* set to 1 if dup found */
 static char lastreplymac[ETH_ALEN];  /* Last sender, for duplicate detection */
 static uint16_t mac_ping_id;         /* ID must match on reception */
 
+/* Hides the clock in MAC pings. See wrap_timestamp(). */
+static uint8_t timestamp_key[WRAPPED_TIMESTAMP_SIZE];
+
 /* -z to turn on, -Z to turn off. Default is compile time option */
 static int use_seccomp = DEFAULT_SECCOMP;
 
@@ -506,24 +509,78 @@ xgetrandom(void *buf, const size_t buflen, const unsigned int flags)
 #endif
 }
 
-static uint16_t
-xrandom16() {
+// Fill a small buffer with random bytes, or die.
+static void
+xrandom_bytes(void *buf, const size_t buflen)
+{
         const int maxtry = 10;
         for (int c = 0; c < maxtry; c++) {
-                uint16_t ret;
-                const ssize_t rc = xgetrandom(&ret, sizeof(ret), 0);
+                const ssize_t rc = xgetrandom(buf, buflen, 0);
                 if (rc == -1) {
                         fprintf(stderr, "arping: failed to get random bytes: %s\n", strerror(errno));
                         continue;
                 }
-                if (sizeof(ret) != rc) {
-                        fprintf(stderr, "arping: got too few random bytes %zd, want %zu\n", rc, sizeof(ret));
+                if (cast_ssize_size(rc, NULL) != buflen) {
+                        fprintf(stderr, "arping: got too few random bytes %zd, want %zu\n", rc, buflen);
                         continue;
                 }
-                return ret;
+                return;
         }
         fprintf(stderr, "arping: failed to get random bytes after %d tries\n", maxtry);
         arping_exit(1);
+}
+
+static uint16_t
+xrandom16() {
+        uint16_t ret;
+        xrandom_bytes(&ret, sizeof(ret));
+        return ret;
+}
+
+/** Pick a new key for wrap_timestamp(). Call once per session. */
+void
+init_timestamp_key(void)
+{
+        xrandom_bytes(timestamp_key, sizeof(timestamp_key));
+}
+
+/** Encode a timestamp for sending to an untrusted host.
+ *
+ * The clock is normally the time since boot, which is nobody else's business.
+ *
+ * This only hides the clock. It does not authenticate it, so a host can still
+ * change what it sends back. The key is also the same for every packet, so
+ * someone seeing many packets can tell how the clock changed between them.
+ *
+ * \param ts   Timestamp to encode
+ * \param out  Buffer of WRAPPED_TIMESTAMP_SIZE bytes
+ */
+void
+wrap_timestamp(const struct timespec *ts, uint8_t *out)
+{
+        memcpy(out, ts, sizeof(*ts));
+        for (size_t c = 0; c < sizeof(timestamp_key); c++) {
+                out[c] ^= timestamp_key[c];
+        }
+}
+
+/** Decode what wrap_timestamp() encoded.
+ *
+ * \param in  Buffer of WRAPPED_TIMESTAMP_SIZE bytes
+ * \param ts  Decoded timestamp
+ *
+ * \return 1 on success, 0 if the data must be rejected. Plain XOR can't tell,
+ *         so for now it always succeeds.
+ */
+int
+unwrap_timestamp(const uint8_t *in, struct timespec *ts)
+{
+        uint8_t buf[WRAPPED_TIMESTAMP_SIZE];
+        for (size_t c = 0; c < sizeof(buf); c++) {
+                buf[c] = in[c] ^ timestamp_key[c];
+        }
+        memcpy(ts, buf, sizeof(*ts));
+        return 1;
 }
 
 /**
@@ -1715,14 +1772,14 @@ pingmac_send(uint16_t seq)
         // Without this padding some systems (e.g. Raspberry Pi 3
         // wireless interface) failed. dmesg said:
         //   arping: packet size is too short (42 <= 50)
-        const size_t padding_size = sizeof(struct timespec) + payload_suffix_size;
+        const size_t padding_size = WRAPPED_TIMESTAMP_SIZE + payload_suffix_size;
         uint8_t padding[padding_size];
         memset(padding, 0, padding_size);
         {
                 struct timespec ts;
                 getrttclock(&ts);
-                memcpy(padding, &ts, sizeof(struct timespec));
-                memcpy(&padding[sizeof(struct timespec)],
+                wrap_timestamp(&ts, padding);
+                memcpy(&padding[WRAPPED_TIMESTAMP_SIZE],
                        payload_suffix, payload_suffix_size);
         }
 
@@ -2315,14 +2372,14 @@ pingmac_recv(unsigned char* pcap_user, const struct pcap_pkthdr *h, const uint8_
         }
 
         const size_t payload_size = ip_size - ip_header_size - LIBNET_ICMPV4_ECHO_H;
-        if (payload_size < sizeof(struct timespec) + payload_suffix_size) {
+        if (payload_size < WRAPPED_TIMESTAMP_SIZE + payload_suffix_size) {
                 return;
         }
         if (verbose > 3) {
                 printf("arping: ... correct payload size (%zu, suffix %zu)\n",
                        payload_size, payload_suffix_size);
         }
-        if (memcmp(&payload[sizeof(struct timespec)],
+        if (memcmp(&payload[WRAPPED_TIMESTAMP_SIZE],
                    payload_suffix, payload_suffix_size)) {
                     return;
         }
@@ -2330,9 +2387,11 @@ pingmac_recv(unsigned char* pcap_user, const struct pcap_pkthdr *h, const uint8_
                 printf("arping: ... correct payload suffix\n");
         }
 
-        // Extract timestamp from paload.
+        // Extract timestamp from payload.
         struct timespec payload_ts;
-        memcpy(&payload_ts, payload, sizeof(struct timespec));
+        if (!unwrap_timestamp(payload, &payload_ts)) {
+                return;
+        }
         update_stats(timespec2dbl(&arrival) - timespec2dbl(&payload_ts));
 
         if (beep) {
@@ -3264,6 +3323,7 @@ arping_main(int argc, char **argv)
 	} else { /* PINGMAC */
 		int c;
                 mac_ping_id = xrandom16();
+                init_timestamp_key();
 		for (c = 0; (maxcount < 0 || c < maxcount); c++) {
                         if (time_to_die || stop_at_reply_limit(NULL)
                             || deadline_expired(deadline)) {

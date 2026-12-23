@@ -29,6 +29,7 @@
 #include<sys/ioctl.h>
 #include<sys/socket.h>
 #include<sys/wait.h>
+#include<time.h>
 #if HAVE_SYS_SYSCALL_H
 #include<sys/syscall.h>
 #endif
@@ -641,6 +642,30 @@ START_TEST(arg_packetwait_good)
         arping_exit(arping_main(sizeof(args)/sizeof(char*)-1, args));
 }
 
+START_TEST(timestamp_wrapping)
+{
+        struct timespec ts;
+        memset(&ts, 0, sizeof(ts));
+        ts.tv_sec = 1286800;
+        ts.tv_nsec = 792762672;
+        uint8_t first[WRAPPED_TIMESTAMP_SIZE];
+        uint8_t second[WRAPPED_TIMESTAMP_SIZE];
+
+        init_timestamp_key();
+        wrap_timestamp(&ts, first);
+        fail_unless(memcmp(first, &ts, sizeof(ts)));
+
+        struct timespec out;
+        fail_unless(unwrap_timestamp(first, &out));
+        fail_unless(out.tv_sec == ts.tv_sec);
+        fail_unless(out.tv_nsec == ts.tv_nsec);
+
+        // Every session has its own key.
+        init_timestamp_key();
+        wrap_timestamp(&ts, second);
+        fail_unless(memcmp(first, second, sizeof(first)));
+} END_TEST
+
 START_TEST(libnet_init_bad_nolo)
 {
         // It'll only try lo if named interface fails.
@@ -875,6 +900,7 @@ arping_suite(void)
         SIGH_LIBCHECK(arg_maxcount_hex);
         SIGH_LIBCHECK(arg_packetwait_good);
         SIGH_LIBCHECK(bpf_filter_packets);
+        SIGH_LIBCHECK(timestamp_wrapping);
         SIGH_LIBCHECK(cast_longlong_ulong_success);
 #if USE_SECCOMP && defined(SYS_getrandom)
         SIGH_LIBCHECK(seccomp_getrandom);

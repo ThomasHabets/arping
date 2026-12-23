@@ -35,7 +35,11 @@
 #define USE_SECCOMP 0
 #endif
 
+/* Size of a timestamp encoded by wrap_timestamp(). */
+#define WRAPPED_TIMESTAMP_SIZE sizeof(struct timespec)
+
 /* Forward declarations */
+struct timespec;
 struct pcap_pkthdr;
 
 extern int verbose;
@@ -59,6 +63,9 @@ const char *arping_lookupdev_default(uint32_t srcip, uint32_t dstip,
 int arping_main(int argc, char **argv);
 int is_mac_addr(const char *p);
 int get_mac_addr(const char *in, uint8_t *out);
+void init_timestamp_key(void);
+void wrap_timestamp(const struct timespec *ts, uint8_t *out);
+int unwrap_timestamp(const uint8_t *in, struct timespec *ts);
 
 
 void pingip_recv(unsigned char *unused, const struct pcap_pkthdr *h, const unsigned char* const packet);

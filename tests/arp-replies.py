@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 
 
 def checksum(data):
@@ -18,8 +19,17 @@ def checksum(data):
     return (~total) & 0xffff
 
 
+def check_clock_hidden(payload):
+    # The peer must not be able to read our clock from the probe.
+    seconds = struct.unpack('@l', payload[:struct.calcsize('@l')])[0]
+    for clock in (time.CLOCK_MONOTONIC, time.CLOCK_REALTIME):
+        if abs(seconds - time.clock_gettime(clock)) < 3600:
+            raise RuntimeError(f'probe leaks clock {clock}: {seconds}')
+
+
 def respond_mac(sock, packet, replies, fields):
     header_size = (packet[14] & 15) * 4
+    check_clock_hidden(packet[14 + header_size + 8:])
     length = struct.unpack('!H', packet[16:18])[0]
     icmp = bytearray(packet[14 + header_size:14 + length])
     icmp += b'\x01' * fields.get('extra_payload', 0)
@@ -180,6 +190,9 @@ def main():
     different_macs = [(owner, '192.0.2.102'), (other_owner, '192.0.2.103')]
     check_reply('MAC ping detects distinct senders', different_macs,
                 ['-d', '-r'], '192.0.2.102\n192.0.2.103\n', status=1,
+                mac_ping=True)
+    check_reply('MAC ping hides the capture clock', same_mac,
+                ['-r', '-m', 'host'], '192.0.2.102\n192.0.2.103\n',
                 mac_ping=True)
     check_reply('MAC ping permits multiple IPs from one MAC', same_mac,
                 ['-d', '-r'], '192.0.2.102\n192.0.2.103\n', mac_ping=True)

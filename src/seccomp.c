@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 #define UNUSED(x) (void)(x)
 
@@ -86,6 +87,42 @@ seccomp_allow_fd(scmp_filter_ctx ctx, const char* name, int fd)
         }
 }
 
+/**
+ * Allow mapping memory, but not executable memory.
+ *
+ * mprotect() is not allowed at all, so there's no way to make the memory
+ * executable later either.
+ */
+static void
+seccomp_allow_mmap(scmp_filter_ctx ctx)
+{
+#if defined(__s390__)
+        // mmap() takes a pointer to its arguments, which a filter can't follow.
+        seccomp_allow(ctx, "mmap");
+#else
+        const char* names[] = {
+#if !defined(__i386__)
+                // On i386 this has the same problem as on s390, but there libc
+                // only uses mmap2().
+                "mmap",
+#endif
+                "mmap2",
+                NULL,
+        };
+        for (const char** name = names; *name; name++) {
+                const int resolved = seccomp_syscall_resolve_name(*name);
+                if (resolved == __NR_SCMP_ERROR) {
+                        continue;
+                }
+                if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, resolved, 1,
+                                     SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0))) {
+                        fprintf(stderr, "arping: seccomp_rule_add(%s) failed\n",
+                                *name);
+                }
+        }
+#endif
+}
+
 void
 drop_seccomp(int libnet_fd, int pcap_fd)
 {
@@ -148,8 +185,7 @@ drop_seccomp(int libnet_fd, int pcap_fd)
 
         // libseccomp cleanup and packet construction allocate and free memory.
         seccomp_allow(ctx, "brk");
-        seccomp_allow(ctx, "mmap");
-        seccomp_allow(ctx, "mmap2");
+        seccomp_allow_mmap(ctx);
         seccomp_allow(ctx, "munmap");
 
         // Load.

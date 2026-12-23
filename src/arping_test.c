@@ -26,7 +26,9 @@
 #include<pthread.h>
 #include<stdio.h>
 #include<stdlib.h>
+#include<signal.h>
 #include<sys/ioctl.h>
+#include<sys/mman.h>
 #include<sys/socket.h>
 #include<sys/wait.h>
 #include<time.h>
@@ -744,6 +746,32 @@ START_TEST(seccomp_allocations)
 }
 END_TEST
 
+// Expect that the sandbox kills the process for doing `what`.
+#define SECCOMP_MUST_KILL(what) do { \
+        const pid_t pid = fork(); \
+        fail_if(pid < 0); \
+        if (pid == 0) { \
+                what; \
+                _exit(0); \
+        } \
+        int status; \
+        fail_unless(waitpid(pid, &status, 0) == pid); \
+        fail_unless(WIFSIGNALED(status)); \
+        ck_assert_int_eq(WTERMSIG(status), SIGSYS); \
+} while (0)
+
+#if !defined(__s390__)
+START_TEST(seccomp_no_executable_memory)
+{
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
+                mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        });
+}
+END_TEST
+#endif
+
 START_TEST(seccomp_pcap_wait)
 {
         // Any socket will do as a stand-in for the capture socket: the
@@ -907,6 +935,9 @@ arping_suite(void)
 #endif
 #if USE_SECCOMP
         SIGH_LIBCHECK(seccomp_allocations);
+#if !defined(__s390__)
+        SIGH_LIBCHECK(seccomp_no_executable_memory);
+#endif
         SIGH_LIBCHECK(seccomp_pcap_wait);
 #endif
 

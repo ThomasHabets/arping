@@ -13,6 +13,8 @@
   that.
 - MAC ping accepts replies with sequence numbers other than the most recently
   sent.
+- Target hosts can maliciously corrupt payloads, creating nonsense RTT stats.
+  It's not worth keeping state nor cryptographically sign payload.
 
 ## Commit messages
 

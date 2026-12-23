@@ -1421,7 +1421,7 @@ extended_usage()
 	       "           switch is not given, -i overrides smartness)\n"
                "    -g group\n"
                "           setgid() to this group instead of the group of the _arping\n"
-               "           (or nobody) user.\n"
+               "           (or nobody) user. Requires matching real and effective UIDs.\n"
 	       "    -h     Displays a help message and exits.\n"
 	       "    -i interface\n"
 	       "           Use the specified interface.\n"
@@ -2917,6 +2917,11 @@ arping_main(int argc, char **argv)
 		case 'h':
 			usage(0);
                 case 'g':
+                        if (getuid() != geteuid()) {
+                                fprintf(stderr, "arping: -g requires matching "
+                                        "real and effective UIDs\n");
+                                arping_exit(EXIT_FAILURE);
+                        }
                         drop_group = optarg;
                         break;
 		case 'i':

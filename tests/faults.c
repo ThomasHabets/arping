@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -280,10 +281,11 @@ interrupt_wait(void)
         if (!descriptor) abort();
         fprintf(stderr, "injected %s failure\n", fault);
         fflush(stderr);
-        char ready;
-        ssize_t ret;
+        // Only wait for the data. The sandbox does not allow reading it.
+        struct pollfd ready = { .fd = atoi(descriptor), .events = POLLIN };
+        int ret;
         do {
-                ret = read(atoi(descriptor), &ready, 1);
+                ret = poll(&ready, 1, -1);
         } while (ret < 0 && errno == EINTR);
         if (ret != 1) abort();
 }

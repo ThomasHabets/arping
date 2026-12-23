@@ -941,7 +941,7 @@ drop_more_privileges(int libnet_fd, int pcap_fd)
         }
 #endif
         if (use_seccomp) {
-                drop_seccomp(libnet_fd, pcap_fd);
+                drop_seccomp(libnet_fd, pcap_fd, random_fd);
         }
 }
 

@@ -20,10 +20,11 @@
 
 #if !USE_SECCOMP
 void
-drop_seccomp(int libnet_fd, int pcap_fd)
+drop_seccomp(int libnet_fd, int pcap_fd, int random_fd)
 {
         UNUSED(libnet_fd);
         UNUSED(pcap_fd);
+        UNUSED(random_fd);
         if (verbose > 2) {
                 printf("arping: seccomp support not built in, skipping\n");
         }
@@ -145,7 +146,7 @@ seccomp_allow_mmap(scmp_filter_ctx ctx)
 }
 
 void
-drop_seccomp(int libnet_fd, int pcap_fd)
+drop_seccomp(int libnet_fd, int pcap_fd, int random_fd)
 {
         //scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_ERRNO(13));
         scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL);
@@ -178,13 +179,13 @@ drop_seccomp(int libnet_fd, int pcap_fd)
         seccomp_allow(ctx, "poll");
         seccomp_allow(ctx, "ppoll");
         seccomp_allow(ctx, "ppoll_time64");
+        seccomp_allow_fd(ctx, "read", pcap_fd);
+        seccomp_allow_fd(ctx, "recvfrom", pcap_fd);
         seccomp_allow_fd(ctx, "getsockopt", pcap_fd);
         seccomp_allow_fd(ctx, "getsockname", pcap_fd);
         seccomp_allow_ioctl(ctx, pcap_fd, SIOCGIFFLAGS);
 
         // Other.
-        seccomp_allow(ctx, "read");
-        seccomp_allow(ctx, "recvfrom");
         seccomp_allow(ctx, "select");
         seccomp_allow(ctx, "pselect6");
         seccomp_allow(ctx, "pselect6_time64");
@@ -200,6 +201,10 @@ drop_seccomp(int libnet_fd, int pcap_fd)
         seccomp_allow(ctx, "gettimeofday");
         // MAC pings generate a fresh ICMP identifier for every request.
         seccomp_allow(ctx, "getrandom");
+        // Used where there is no getrandom(). -1 if it could not be opened.
+        if (random_fd != -1) {
+                seccomp_allow_fd(ctx, "read", random_fd);
+        }
 
         // libseccomp cleanup and packet construction allocate and free memory.
         seccomp_allow(ctx, "brk");

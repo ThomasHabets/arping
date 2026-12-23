@@ -709,7 +709,7 @@ START_TEST(seccomp_getrandom)
         fail_if(pid < 0);
         if (pid == 0) {
                 uint16_t id;
-                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
                 const long n = syscall(SYS_getrandom, &id, sizeof(id), 0);
                 _exit(n == sizeof(id) ? 0 : 1);
         }
@@ -727,7 +727,7 @@ START_TEST(seccomp_allocations)
         const pid_t pid = fork();
         fail_if(pid < 0);
         if (pid == 0) {
-                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
                 // A large allocation exercises mmap and munmap even with a
                 // warm allocator inherited from the test runner.
                 const size_t size = 16 * 1024 * 1024;
@@ -765,7 +765,7 @@ END_TEST
 START_TEST(seccomp_no_executable_memory)
 {
         SECCOMP_MUST_KILL({
-                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO);
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
                 mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         });
@@ -779,14 +779,70 @@ START_TEST(seccomp_ioctl_requests)
         fail_if(fd < 0);
         int pending;
         SECCOMP_MUST_KILL({
-                drop_seccomp(fd, STDOUT_FILENO);
+                drop_seccomp(fd, STDOUT_FILENO, -1);
                 ioctl(fd, FIONREAD, &pending);
         });
         SECCOMP_MUST_KILL({
-                drop_seccomp(STDOUT_FILENO, fd);
+                drop_seccomp(STDOUT_FILENO, fd, -1);
                 ioctl(fd, FIONREAD, &pending);
         });
         close(fd);
+}
+END_TEST
+
+START_TEST(seccomp_read_fds)
+{
+        int allowed[2];
+        int other[2];
+        char ch;
+        fail_if(socketpair(AF_UNIX, SOCK_DGRAM, 0, allowed));
+        fail_if(socketpair(AF_UNIX, SOCK_DGRAM, 0, other));
+        fail_unless(write(allowed[1], "abc", 1) == 1);
+        fail_unless(write(allowed[1], "abc", 1) == 1);
+        fail_unless(write(other[1], "abc", 1) == 1);
+
+        const pid_t child = fork();
+        fail_if(child < 0);
+        if (child == 0) {
+                // The capture socket.
+                drop_seccomp(STDOUT_FILENO, allowed[0], -1);
+                if (read(allowed[0], &ch, 1) != 1) {
+                        _exit(1);
+                }
+                if (recvfrom(allowed[0], &ch, 1, 0, NULL, NULL) != 1) {
+                        _exit(2);
+                }
+                _exit(0);
+        }
+        int child_status;
+        fail_unless(waitpid(child, &child_status, 0) == child);
+        fail_unless(WIFEXITED(child_status));
+        ck_assert_int_eq(WEXITSTATUS(child_status), 0);
+
+        // The random device.
+        fail_unless(write(allowed[1], "abc", 1) == 1);
+        const pid_t child2 = fork();
+        fail_if(child2 < 0);
+        if (child2 == 0) {
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, allowed[0]);
+                _exit(read(allowed[0], &ch, 1) == 1 ? 0 : 1);
+        }
+        fail_unless(waitpid(child2, &child_status, 0) == child2);
+        fail_unless(WIFEXITED(child_status));
+        ck_assert_int_eq(WEXITSTATUS(child_status), 0);
+
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, allowed[0], -1);
+                (void)!read(other[0], &ch, 1);
+        });
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, allowed[0], -1);
+                recvfrom(other[0], &ch, 1, 0, NULL, NULL);
+        });
+        close(allowed[0]);
+        close(allowed[1]);
+        close(other[0]);
+        close(other[1]);
 }
 END_TEST
 
@@ -807,7 +863,7 @@ START_TEST(seccomp_pcap_wait)
                 struct ifreq ifr;
                 memset(&ifr, 0, sizeof(ifr));
                 strcpy(ifr.ifr_name, "lo");
-                drop_seccomp(STDOUT_FILENO, fd);
+                drop_seccomp(STDOUT_FILENO, fd, -1);
                 // Use libc's poll(), like libpcap does, since which syscall
                 // that ends up as depends on the architecture.
                 if (poll(&pfd, 1, 0)) {
@@ -959,6 +1015,7 @@ arping_suite(void)
         SIGH_LIBCHECK(seccomp_no_executable_memory);
 #endif
         SIGH_LIBCHECK(seccomp_ioctl_requests);
+        SIGH_LIBCHECK(seccomp_read_fds);
         SIGH_LIBCHECK(seccomp_pcap_wait);
 #endif
 

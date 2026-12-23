@@ -50,7 +50,7 @@ extern unsigned int numsent;
 
 void arping_exit(int status) __attribute__((noreturn));
 void xsnprintf(char *buf, size_t size, const char* fmt, ...) __attribute__ ((format (printf, 3, 4)));
-void drop_seccomp(int libnet_fd, int pcap_fd);
+void drop_seccomp(int libnet_fd, int pcap_fd, int random_fd);
 void arping_format_bpf_filter(char* buf, size_t size, const char* protocol,
                               int16_t tag, int buggy_pcap);
 const char *

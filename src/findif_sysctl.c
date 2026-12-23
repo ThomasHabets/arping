@@ -24,6 +24,7 @@
 #include "config.h"
 #endif
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,10 +144,23 @@ arping_lookupdev(uint32_t srcip,
                                  "Wrong data in NET_RT_IFLIST.");
                         return NULL;
                 }
-                sdl = (struct sockaddr_dl *)(buf +
-                                             sizeof(struct if_msghdr) -
-                                             sizeof(struct if_data) +
-                                             sizeof(struct if_data));
+                // The message must fit in the buffer, and the interface name
+                // must fit in the message.
+                const size_t name_offset = sizeof(struct if_msghdr)
+                        + offsetof(struct sockaddr_dl, sdl_data);
+                if (ifh->ifm_msglen > lim - buf
+                    || ifh->ifm_msglen < name_offset) {
+                        xsnprintf(ebuf, LIBNET_ERRBUF_SIZE,
+                                 "Bad interface message in NET_RT_IFLIST.");
+                        goto failed;
+                }
+                const char* msgend = buf + ifh->ifm_msglen;
+                sdl = (struct sockaddr_dl *)(buf + sizeof(struct if_msghdr));
+                if (sdl->sdl_nlen > ifh->ifm_msglen - name_offset) {
+                        xsnprintf(ebuf, LIBNET_ERRBUF_SIZE,
+                                 "Bad interface name in NET_RT_IFLIST.");
+                        goto failed;
+                }
 
                 i = sdl->sdl_nlen < sizeof(ifName)
                         ? sdl->sdl_nlen
@@ -154,7 +168,7 @@ arping_lookupdev(uint32_t srcip,
                 memcpy(tmpIfName, sdl->sdl_data, i);
                 tmpIfName[i] = 0;
 
-                buf += ifh->ifm_msglen;
+                buf = msgend;
 
                 /* Loop through all addresses of interface. */
                 while (buf < lim) {
@@ -167,16 +181,23 @@ arping_lookupdev(uint32_t srcip,
                         }
 
                         struct ifa_msghdr *ifht = (struct ifa_msghdr *)buf;
-                        char*  addrptr;
-                        struct sockaddr_in *if_addr = NULL;
-                        struct sockaddr_in *if_nmsk = NULL;
-                        struct sockaddr_in *if_bcst = NULL;
+                        const char* addrptr;
+                        struct sockaddr_in if_addr;
+                        struct sockaddr_in if_nmsk;
+                        struct sockaddr_in if_bcst;
+                        int found = 0;
                         in_addr_t mask;
 
                         if (ifht->ifam_type != RTM_NEWADDR) {
                                 break;
                         }
 
+                        if (ifht->ifam_msglen > lim - buf
+                            || ifht->ifam_msglen < sizeof(struct ifa_msghdr)) {
+                                xsnprintf(ebuf, LIBNET_ERRBUF_SIZE,
+                                         "Bad address message in NET_RT_IFLIST.");
+                                goto failed;
+                        }
                         addrptr = buf + sizeof(struct ifa_msghdr);
                         buf += ifht->ifam_msglen;
 
@@ -186,42 +207,59 @@ arping_lookupdev(uint32_t srcip,
 
                         /* Loop through all the address attributes. */
                         for (c=1; c < (1<<RTAX_MAX); c<<=1) {
-                                struct sockaddr_in *sa;
-                                if (addrptr + sizeof(struct sockaddr_in) > lim) {
+                                if (!(c & ifht->ifam_addrs)) {
+                                        continue;
+                                }
+
+                                // `buf` is now the end of this message.
+                                const size_t left = (size_t)(buf - addrptr);
+                                const struct sockaddr* sa =
+                                        (const struct sockaddr*)addrptr;
+                                if (left < offsetof(struct sockaddr, sa_data)
+                                    || sa->sa_len > left) {
                                         if (verbose > 1) {
-                                                fprintf(stderr, "arping: More buffer available, but not enough.\n");
+                                                fprintf(stderr, "arping: Address doesn't fit in its message.\n");
                                         }
                                         break;
                                 }
-                                size_t len;
-                                sa = addrptr;
-                                switch (c & ifht->ifam_addrs) {
-                                case 0:
-                                        continue;
+
+                                // Netmasks can be shorter than a sockaddr_in,
+                                // with the missing bytes being zero.
+                                struct sockaddr_in sin;
+                                memset(&sin, 0, sizeof(sin));
+                                memcpy(&sin, sa, sa->sa_len < sizeof(sin)
+                                       ? sa->sa_len : sizeof(sin));
+                                switch (c) {
                                 case RTA_NETMASK:
-                                        if_nmsk = sa;
+                                        if_nmsk = sin;
+                                        found |= c;
                                         break;
                                 case RTA_IFA:
-                                        if_addr = sa;
+                                        if_addr = sin;
+                                        found |= c;
                                         break;
                                 case RTA_BRD:
-                                        if_bcst = sa;
+                                        if_bcst = sin;
+                                        found |= c;
                                         break;
                                 }
-                                addrptr += SA_SIZE((struct sockaddr*)sa);
+
+                                // The padding may be missing from the last one.
+                                const size_t size = SA_SIZE(sa);
+                                addrptr += size < left ? size : left;
                         }
 
-                        if (!if_addr || !if_nmsk || !if_bcst) {
+                        if (found != (RTA_NETMASK | RTA_IFA | RTA_BRD)) {
                                 continue;
                         }
 
-                        if (if_addr->sin_family != AF_INET) {
+                        if (if_addr.sin_family != AF_INET) {
                                 continue;
                         }
 
-                        if ((dstip & if_nmsk->sin_addr.s_addr)
-                            != (if_addr->sin_addr.s_addr
-                                & if_nmsk->sin_addr.s_addr)) {
+                        if ((dstip & if_nmsk.sin_addr.s_addr)
+                            != (if_addr.sin_addr.s_addr
+                                & if_nmsk.sin_addr.s_addr)) {
                                 continue;
                         }
 
@@ -231,20 +269,20 @@ arping_lookupdev(uint32_t srcip,
                                 printf("Specified addr matches "
                                        "interface '%s':\n", tmpIfName);
                                 printf("  IP addr %s, ",
-                                       inet_ntoa(if_addr->sin_addr));
+                                       inet_ntoa(if_addr.sin_addr));
                                 printf("mask %s, ",
-                                       inet_ntoa(if_nmsk->sin_addr));
+                                       inet_ntoa(if_nmsk.sin_addr));
                                 printf("bcast %s\n",
-                                       inet_ntoa(if_bcst->sin_addr));
+                                       inet_ntoa(if_bcst.sin_addr));
                         }
 
-                        mask = ntohl(if_nmsk->sin_addr.s_addr);
+                        mask = ntohl(if_nmsk.sin_addr.s_addr);
                         if (mask > best_mask) {
                                 memcpy(ifName,
                                        tmpIfName,
                                        sizeof(ifName));
                                 best_mask = mask;
-                                best_addr = if_addr->sin_addr;
+                                best_addr = if_addr.sin_addr;
                         }
                 }
         }

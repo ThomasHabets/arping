@@ -56,6 +56,22 @@ def check_group(value, status):
     print(f'PASS: group {value}, exit={status}')
 
 
+def check_resolver(library, options, status, stdout='', stderr=''):
+    sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
+              else ['ip', 'netns', 'exec', 'arping_test0'])
+    result = subprocess.run(
+        sender + ['env', f'LD_PRELOAD={library}', 'ARPING_TEST_FAIL=resolver',
+                  './src/arping', '-Z', '-i', 'veth0', '-c', '1', '-W', '0']
+        + options, capture_output=True, text=True, timeout=30)
+    if (result.returncode != status or not result.stdout.startswith(stdout)
+            or stderr not in result.stderr
+            or 'privileged' in result.stderr):
+        raise AssertionError(
+            f'resolver, {options}: exit {result.returncode}, want {status}; '
+            f'output {result.stdout!r}; stderr {result.stderr!r}')
+    print(f'PASS: resolver, {options}')
+
+
 def check_capture_time(library, options, timestamp_type='host', sandbox='-Z'):
     sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
               else ['ip', 'netns', 'exec', 'arping_test0'])
@@ -271,6 +287,16 @@ def main():
                         ['-P', '192.0.2.102'], mac):
             for sandbox in ('-Z', '-z'):
                 check_interrupt(library, options, sandbox)
+
+        # Names are resolved without privileges, for every option taking one.
+        resolved = 'ARPING 192.0.2.102\n'
+        check_resolver(library, ['-P', 'test.invalid'], 0, resolved)
+        check_resolver(library, ['-P', '-S', 'test.invalid', '192.0.2.102'], 0,
+                       resolved)
+        check_resolver(library, ['-T', 'test.invalid', '00:01:02:33:44:01'], 1,
+                       'ARPING 00:01:02:33:44:01\n')
+        check_resolver(library, ['-P', 'missing.invalid'], 1,
+                       stderr="Can't resolve missing.invalid")
 
         for fault in ('pcap-fd', 'pcap-fd-limit'):
             check_failure(library, fault, ['-d', '192.0.2.102'],

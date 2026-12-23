@@ -92,6 +92,10 @@
 #include <sys/socket.h>
 #endif
 
+#if !defined(WIN32)
+#include <sys/wait.h>
+#endif
+
 #if HAVE_NETINET_IN_H
 #include <netinet/in.h>
 #endif
@@ -839,16 +843,13 @@ must_get_group(const char* ident)
 }
 
 /**
- * drop all privileges.
+ * Find the user and group to switch to when dropping privileges.
  *
- * To be called as early as possible. IOW: immediately after opening
- * raw socket.
+ * Needs to be done before chroot().
  */
 static void
-drop_privileges(const char* drop_group)
+get_drop_ids(const char* drop_group, uid_t* uid_out, gid_t* gid_out)
 {
-        // Need to get uid/gid of the drop user before chroot().
-        //
         // Processes with the same uid can signal each other, so prefer a
         // user that only arping runs as. 'nobody' is shared with whatever
         // else runs as nobody, which could then kill, stop or interrupt
@@ -896,6 +897,19 @@ drop_privileges(const char* drop_group)
         if (drop_group != NULL) {
                 gid = must_get_group(drop_group);
         }
+        *uid_out = uid;
+        *gid_out = gid;
+}
+
+/**
+ * drop all privileges.
+ *
+ * To be called as early as possible. IOW: immediately after opening
+ * raw socket.
+ */
+static void
+drop_privileges(uid_t uid, gid_t gid)
+{
         drop_ctty(); // Needs /dev/tty, so before chroot() and Landlock.
         drop_fs_root();
         drop_no_new_privs();
@@ -2683,15 +2697,91 @@ wait_for_replies(pcap_t *pcap, double deadline, uint32_t packetwait,
         return probe_sent && numrecvd != before;
 }
 
+/**
+ * Resolve a name in the current process. Return 0xffffffff on failure.
+ */
+static uint32_t
+resolve_name(const char *name)
+{
+        return libnet_name2addr4(libnet, (char*)name, LIBNET_RESOLVE);
+}
+
+/**
+ * Resolve a name in an unprivileged child process.
+ *
+ * Resolving means parsing data from the network. It can't wait until this
+ * process has dropped its privileges, since they are needed for opening the
+ * interface, and the address is needed for choosing the interface.
+ *
+ * The child can't chroot() or use Landlock, since resolving needs files such
+ * as /etc/resolv.conf.
+ *
+ * Return 0xffffffff on failure.
+ */
+static uint32_t
+resolve_name_unprivileged(const char *name, uid_t uid, gid_t gid)
+{
+        const uint32_t failed = 0xffffffff;
+        int fds[2];
+        if (pipe(fds)) {
+                fprintf(stderr, "arping: pipe(): %s\n", strerror(errno));
+                return failed;
+        }
+
+        // Don't let the child inherit unwritten output.
+        fflush(stdout);
+        fflush(stderr);
+
+        const pid_t pid = fork();
+        if (pid == -1) {
+                fprintf(stderr, "arping: fork(): %s\n", strerror(errno));
+                close(fds[0]);
+                close(fds[1]);
+                return failed;
+        }
+        if (pid == 0) {
+                close(fds[0]);
+                // The raw socket is as good as a privilege.
+                close(libnet_getfd(libnet));
+                // The parent will report the same things when it does this.
+                verbose = 0;
+                drop_ctty();
+                drop_no_new_privs();
+                drop_session_keyring();
+                drop_uid(uid, gid);
+                drop_capabilities();
+                const uint32_t addr = resolve_name(name);
+                const ssize_t rc = write(fds[1], &addr, sizeof(addr));
+                _exit(rc == (ssize_t)sizeof(addr) ? 0 : 1);
+        }
+        close(fds[1]);
+
+        uint32_t addr;
+        ssize_t rc;
+        do {
+                // Pipe writes this small are never split up.
+                rc = read(fds[0], &addr, sizeof(addr));
+        } while (rc == -1 && errno == EINTR);
+        close(fds[0]);
+        while (waitpid(pid, NULL, 0) == -1 && errno == EINTR) {
+        }
+        return rc == (ssize_t)sizeof(addr) ? addr : failed;
+}
+
 // return 1 on success.
 static int
-xresolve(libnet_t* l, const char *name, uint8_t r, uint32_t *addr)
+xresolve(const char *name, uid_t uid, gid_t gid, uint32_t *addr)
 {
         if (!strcmp(ip_broadcast, name)) {
                 *addr = 0xffffffff;
                 return 1;
         }
-        *addr = libnet_name2addr4(l, (char*)name, r);
+        if (inet_addr(name) != INADDR_NONE) {
+                // Already an address, so there's nothing to look up.
+                *addr = resolve_name(name);
+        } else {
+                *addr = resolve_name_unprivileged(name, uid, gid);
+        }
         return *addr != 0xffffffff;
 }
 
@@ -2981,9 +3071,14 @@ arping_main(int argc, char **argv)
                 }
         }
 
+        // Resolving names already needs to know who to run as.
+        uid_t drop_uid_to = 0;
+        gid_t drop_gid_to = 0;
+        get_drop_ids(drop_group, &drop_uid_to, &drop_gid_to);
+
         if (srcip_opt != NULL) {
                 do_libnet_init(ifname, 0);
-                if (!xresolve(libnet, srcip_opt, LIBNET_RESOLVE, &srcip)) {
+                if (!xresolve(srcip_opt, drop_uid_to, drop_gid_to, &srcip)) {
                         fprintf(stderr, "arping: Can't resolve %s, or "
                                 "%s is broadcast. If it is, use -b"
                                 " instead of -S\n", srcip_opt,srcip_opt);
@@ -2993,7 +3088,7 @@ arping_main(int argc, char **argv)
 
         if (dstip_opt) {
                 do_libnet_init(ifname, 0);
-                if (!xresolve(libnet, dstip_opt, LIBNET_RESOLVE, &dstip)) {
+                if (!xresolve(dstip_opt, drop_uid_to, drop_gid_to, &dstip)) {
                         fprintf(stderr,"arping: Can't resolve %s, or "
                                 "%s is broadcast. If it is, use -B "
                                 "instead of -T\n",dstip_opt,dstip_opt);
@@ -3116,7 +3211,7 @@ arping_main(int argc, char **argv)
 				"\n");
                         arping_exit(1);
 		}
-                if (!xresolve(libnet, parm, LIBNET_RESOLVE, &dstip)) {
+                if (!xresolve(parm, drop_uid_to, drop_gid_to, &dstip)) {
 			fprintf(stderr, "arping: Can't resolve %s\n", parm);
                         arping_exit(1);
 		}
@@ -3207,7 +3302,7 @@ arping_main(int argc, char **argv)
                 fprintf(stderr, "arping: pcap_open_live(): %s\n", ebuf);
                 arping_exit(1);
 	}
-        drop_privileges(drop_group);
+        drop_privileges(drop_uid_to, drop_gid_to);
 	if (pcap_setnonblock(pcap, 1, ebuf)) {
                 strip_newline(ebuf);
 		fprintf(stderr, "arping: pcap_set_nonblock(): %s\n", ebuf);

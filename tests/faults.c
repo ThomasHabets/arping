@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@
 #include <sys/time.h>
 #include <signal.h>
 #include <time.h>
+#include <arpa/inet.h>
 #include <libnet.h>
 #include <pcap.h>
 
@@ -116,6 +118,43 @@ libnet_write(libnet_t *l)
                 return -1;
         }
         BUILD(libnet_write, (l));
+}
+
+/* Return whether /proc/self/status has the given line. */
+static int
+status_has(const char *want)
+{
+        FILE *f = fopen("/proc/self/status", "r");
+        if (!f) abort();
+        char line[256];
+        int found = 0;
+        while (fgets(line, sizeof(line), f)) {
+                line[strcspn(line, "\n")] = 0;
+                found |= !strcmp(line, want);
+        }
+        fclose(f);
+        return found;
+}
+
+/* Stand in for DNS, and refuse to work if the caller is privileged. */
+uint32_t
+libnet_name2addr4(libnet_t *l, const char *name, uint8_t use_name)
+{
+        const char *fault = getenv("ARPING_TEST_FAIL");
+        if (fault && !strcmp(fault, "resolver") && !strcmp(name, "test.invalid")) {
+                if (!status_has("CapPrm:\t0000000000000000")
+                    || !status_has("CapEff:\t0000000000000000")
+                    || !status_has("NoNewPrivs:\t1")
+                    || fcntl(l->fd, F_GETFD) != -1) {
+                        fprintf(stderr, "resolving while privileged\n");
+                        return (uint32_t)-1;
+                }
+                return inet_addr("192.0.2.102");
+        }
+        __typeof__(&libnet_name2addr4) original =
+                dlsym(RTLD_NEXT, "libnet_name2addr4");
+        if (!original) abort();
+        return original(l, name, use_name);
 }
 
 static int received_reply;

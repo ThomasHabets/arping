@@ -56,6 +56,21 @@ def check_group(value, status):
     print(f'PASS: group {value}, exit={status}')
 
 
+def check_sandboxed_device_output(path, options, status):
+    sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
+              else ['ip', 'netns', 'exec', 'arping_test0'])
+    with open(path, 'wb') as device:
+        result = subprocess.run(
+            sender + ['./src/arping', '-z', '-i', 'veth0', '-P', '-c', '1',
+                      '-W', '0'] + options + ['192.0.2.102'],
+            stdout=device, stderr=subprocess.PIPE, text=True, timeout=5)
+    if result.returncode != status:
+        raise AssertionError(
+            f'seccomp with stdout {path}, {options}: exit {result.returncode}, '
+            f'want {status}; stderr {result.stderr!r}')
+    print(f'PASS: seccomp with stdout {path}, {options}')
+
+
 def check_resolver(library, options, status, stdout='', stderr=''):
     sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
               else ['ip', 'netns', 'exec', 'arping_test0'])
@@ -355,6 +370,9 @@ def main():
             check_failure(library, 'wall-clock', ['-m', 'host'] + options)
     for timestamp_type in ('adapter_unsynced', 'host_hiprec_unsynced'):
         check_unsynchronized_type(timestamp_type)
+    for options in ([], ['-D'], ['-v']):
+        check_sandboxed_device_output('/dev/null', options, 0)
+        check_sandboxed_device_output('/dev/full', options, 1)
     check_duplicate_address()
     check_controlling_terminal()
     # Values above 32-bit ULONG_MAX must not wrap into another group ID.

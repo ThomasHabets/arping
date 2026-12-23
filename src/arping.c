@@ -2817,6 +2817,16 @@ arping_main(int argc, char **argv)
         double deadline = -1;
         char bpf_filter[64];
         ebuf[0] = 0;
+
+        // Without this, libc sets up the buffer on first use. If stdout is a
+        // device then that can include ioctl(), which seccomp doesn't allow.
+        static char stdout_buf[BUFSIZ];
+        if (setvbuf(stdout, stdout_buf,
+                    isatty(STDOUT_FILENO) ? _IOLBF : _IOFBF,
+                    sizeof(stdout_buf))) {
+                fprintf(stderr, "arping: setvbuf(stdout) failed\n");
+        }
+
         srandom((unsigned)time(NULL));
         random_fd = open("/dev/urandom", O_RDONLY);
         if (random_fd == -1) {

@@ -7,10 +7,10 @@ on:
     branches: [ "arping-2.x" ]
 
 jobs:
-  build:
+  arm64:
     runs-on: macos-latest
 
-    steps:
+    steps: &macos_steps
     - uses: actions/checkout@v6.1.0
     - name: Install dependencies
       run: brew install autoconf automake libnet
@@ -39,3 +39,21 @@ jobs:
       run: sudo ./src/arping -c 1 "$ARPING_GW"
     - name: ping default gw verbosely
       run: sudo ./src/arping -c 1 -vvvvvvv "$ARPING_GW"
+
+  intel:
+    runs-on: macos-15-intel
+    steps: *macos_steps
+
+  build:
+    needs: [arm64, intel]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: Require at least one successful macOS build and no failures
+      env:
+        ARM64: ${{ needs.arm64.result }}
+        INTEL: ${{ needs.intel.result }}
+      run: |
+        echo "arm64=$ARM64 intel=$INTEL"
+        [[ "$ARM64" != failure && "$INTEL" != failure ]]
+        [[ "$ARM64" == success || "$INTEL" == success ]]

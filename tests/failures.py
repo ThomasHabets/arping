@@ -135,9 +135,9 @@ def check_interrupt(library, options, sandbox):
     process = subprocess.Popen(
         sender + ['env', f'LD_PRELOAD={library}', 'ARPING_TEST_FAIL=wait-sigint',
                   f'ARPING_TEST_FAIL_AFTER={after}',
-                  f'ARPING_TEST_INTERRUPT_FD={read_fd}', './src/arping', sandbox,
+                  'ARPING_TEST_INTERRUPT_FD=0', './src/arping', sandbox,
                   '-i', 'veth0', '-c', '1', '-W', '10'] + options,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read_fd,))
+        stdin=read_fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     os.close(read_fd)
     stderr = b''
     try:
@@ -168,6 +168,43 @@ def check_interrupt(library, options, sandbox):
         if process.poll() is None:
             process.kill()
         process.communicate()
+
+
+def check_inherited_descriptors():
+    sender = ([] if os.environ.get('ARPING_ROOTLESS') == 'yes'
+              else ['ip', 'netns', 'exec', 'arping_test0'])
+    command = sender + ['./src/arping', '-Z', '-i', 'veth0', '-c', '1',
+                        '-W', '10', '192.0.2.102']
+    # A directory left open by the invoker would lead out of the chroot.
+    # arping must not keep what it inherits beyond the standard descriptors:
+    # the pipe has to report end of file while arping is still running.
+    read_fd, write_fd = os.pipe()
+    process = subprocess.Popen(command, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, pass_fds=(write_fd,))
+    os.close(write_fd)
+    try:
+        closed = select.select([read_fd], [], [], 3)[0]
+        time.sleep(0.1)
+        if not closed or process.poll() is not None:
+            raise AssertionError('inherited descriptor was not closed')
+        print('PASS: inherited descriptors are closed')
+    finally:
+        os.close(read_fd)
+        process.kill()
+        process.communicate()
+    # The standard descriptors stay open, so they must not be directories.
+    directory = os.open('/', os.O_RDONLY)
+    try:
+        result = subprocess.run(command, stdin=directory, capture_output=True,
+                                text=True, timeout=5)
+    finally:
+        os.close(directory)
+    if (result.returncode != 1 or result.stdout
+            or 'file descriptor 0 is a directory' not in result.stderr):
+        raise AssertionError(
+            f'directory as stdin: exit {result.returncode}; '
+            f'output {result.stdout!r}; stderr {result.stderr!r}')
+    print('PASS: directory as stdin is rejected')
 
 
 def check_duplicate_address():
@@ -374,6 +411,7 @@ def main():
         check_sandboxed_device_output('/dev/null', options, 0)
         check_sandboxed_device_output('/dev/full', options, 1)
     check_duplicate_address()
+    check_inherited_descriptors()
     check_controlling_terminal()
     # Values above 32-bit ULONG_MAX must not wrap into another group ID.
     for value in ('4294967296', '4294967297', '18446744073709551615'):

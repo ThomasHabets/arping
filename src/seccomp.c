@@ -110,10 +110,13 @@ seccomp_allow_ioctl(scmp_filter_ctx ctx, int fd, unsigned long request)
 }
 
 /**
- * Allow mapping memory, but not executable memory.
+ * Allow private anonymous memory mappings, but not executable or file-backed
+ * mappings.
  *
  * mprotect() is not allowed at all, so there's no way to make the memory
- * executable later either.
+ * executable later either. Requiring MAP_PRIVATE | MAP_ANONYMOUS ensures
+ * mmap() cannot read or modify inherited file descriptors, which would
+ * otherwise bypass the read() and write() file descriptor restrictions.
  */
 static void
 seccomp_allow_mmap(scmp_filter_ctx ctx)
@@ -136,8 +139,11 @@ seccomp_allow_mmap(scmp_filter_ctx ctx)
                 if (resolved == __NR_SCMP_ERROR) {
                         continue;
                 }
-                if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, resolved, 1,
-                                     SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0))) {
+                if (seccomp_rule_add(ctx, SCMP_ACT_ALLOW, resolved, 2,
+                                     SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0),
+                                     SCMP_A3(SCMP_CMP_MASKED_EQ,
+                                             MAP_TYPE | MAP_ANONYMOUS,
+                                             MAP_PRIVATE | MAP_ANONYMOUS))) {
                         fprintf(stderr, "arping: seccomp_rule_add(%s) failed\n",
                                 *name);
                 }

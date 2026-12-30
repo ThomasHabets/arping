@@ -771,6 +771,30 @@ START_TEST(seccomp_no_executable_memory)
         });
 }
 END_TEST
+
+START_TEST(seccomp_no_file_mmap)
+{
+        FILE* f = tmpfile();
+        fail_if(f == NULL);
+        const int fd = fileno(f);
+        fail_if(fd < 0);
+        fail_unless(write(fd, "secret", 6) == 6);
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
+                mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+        });
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
+                mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        });
+        SECCOMP_MUST_KILL({
+                drop_seccomp(STDOUT_FILENO, STDOUT_FILENO, -1);
+                mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                     MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        });
+        fclose(f);
+}
+END_TEST
 #endif
 
 START_TEST(seccomp_ioctl_requests)
@@ -1013,6 +1037,7 @@ arping_suite(void)
         SIGH_LIBCHECK(seccomp_allocations);
 #if !defined(__s390__)
         SIGH_LIBCHECK(seccomp_no_executable_memory);
+        SIGH_LIBCHECK(seccomp_no_file_mmap);
 #endif
         SIGH_LIBCHECK(seccomp_ioctl_requests);
         SIGH_LIBCHECK(seccomp_read_fds);
